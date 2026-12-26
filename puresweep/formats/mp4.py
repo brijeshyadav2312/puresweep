@@ -56,7 +56,7 @@ _ILST_NAMES: dict[str, str] = {
     "\xa9wrk": "Work", "\xa9mvn": "Movement", "\xa9mvi": "Movement index", "\xa9mvc": "Movement count",
     "\xa9st3": "Subtitle", "loci": "Location (loci)", "albm": "Album title", "auth": "Author",
     "yrrc": "Recording year", "titl": "Title", "dscp": "Description", "perf": "Performer",
-    "\xa9aut": "Author", "\xa9alb": "Album", "\xa9arg": "Arranger", "\xa9com": "Composer",
+    "perf": "Performer", "\xa9aut": "Author", "\xa9arg": "Arranger", "\xa9com": "Composer",
     "name": "Name", "chpl": "Chapters",
 }
 
@@ -71,7 +71,7 @@ _QT_UDTA_NAMES = {
     "\xa9aut": "Author", "\xa9lab": "Record label", "\xa9isr": "ISRC", "\xa9fmt": "Format",
     "\xa9inf": "Information", "\xa9nak": "Title keywords", "\xa9url": "URL",
     "\xa9st3": "Subtitle", "\xa9wrk": "Work", "\xa9mvn": "Movement", "\xa9mvi": "Movement index",
-    "\xa9mvc": "Movement count", "\xa9arg": "Arranger",
+    "\xa9mvc": "Movement count",
 }
 
 
@@ -213,8 +213,6 @@ def _decode_qt_text(payload: bytes) -> str:
 def _text_finding(group: str, name: str, value: str, *, severity: str = MEDIUM) -> Finding:
     labels = scan_ai(f"{name} {value}")
     is_ai = bool(labels)
-    if is_ai and not labels:
-        labels = ["AI / provenance marker"]
     return Finding(
         group="AI metadata" if is_ai else group,
         name=f"AI signal · {name}" if is_ai else name,
@@ -666,13 +664,13 @@ def _patch_moof(buf: bytearray, map_offset: Callable[[int], int | None]) -> None
                 if flags & 0x000001:
                     if p + 16 > tbox.end:
                         continue
-                    old = _be64(buf, p + 4)
+                    old = _be64(buf, p + 8)
                     if old == 0:
                         continue
                     new = map_offset(old)
                     if new is None:
                         raise InvalidMedia("MP4 tfhd base-data-offset points into removed data.")
-                    struct.pack_into(">Q", buf, p + 4, new)
+                    struct.pack_into(">Q", buf, p + 8, new)
 
 
 def _patch_sidx(buf: bytearray, old_start: int, old_end: int, map_offset: Callable[[int], int | None],

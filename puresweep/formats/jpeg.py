@@ -62,15 +62,6 @@ class JpegSegment:
     entropy: bytes | None = None
 
 
-def _header_findings(payload: bytes) -> list[Finding]:
-    if not payload.startswith(b"EXIF\x00\x00") and not payload.startswith(EXIF_PREFIX):
-        return []
-    # Only canonical "Exif\0\0" marks EXIF; "EXIF" would be a vendor quirk.
-    if not payload.startswith(EXIF_PREFIX):
-        return []
-    return []
-
-
 def parse_jpeg(data: bytes) -> tuple[list[JpegSegment], int]:
     """Parse marker structure. Returns (segments, offset just past EOI)."""
     n = len(data)
@@ -179,11 +170,12 @@ def _segment_findings(seg: JpegSegment, *, keep_color_profile: bool,
     if m == 0xEB:
         low = p[:4096].lower()
         if b"jumb" in low or b"c2pa" in low or b"jp  " in low:
-            ai = bool(scan_ai(p.decode("latin-1", "ignore")))
+            labels = scan_ai(p.decode("latin-1", "ignore"))
+            if "C2PA provenance manifest" not in labels:
+                labels.append("C2PA provenance manifest")
             return [finding("C2PA", "C2PA / JUMBF provenance manifest",
                             f"{human_bytes(len(p))} manifest segment",
-                            severity=HIGH, ai=ai,
-                            ai_labels=["C2PA provenance manifest"] if ai else None)]
+                            severity=HIGH, ai=True, ai_labels=labels)]
         return [text_finding("Vendor metadata", "APP11 data block", p.decode("latin-1", "replace"), detail_limit=140)]
     if m == 0xED:
         ret = [text_finding("IPTC", "IPTC / Photoshop IRB block", p.decode("latin-1", "replace"), detail_limit=150)]
@@ -257,7 +249,6 @@ def clean_jpeg(data: bytes, *, keep_color_profile: bool = True,
 
     out = bytearray(b"\xff\xd8")
     wrote_jfif = False
-    wrote_orientation = False
 
     def emit(marker: int, payload: bytes) -> None:
         out.append(0xFF)
@@ -276,7 +267,6 @@ def clean_jpeg(data: bytes, *, keep_color_profile: bool = True,
         if m == 0xE1:
             if i == first_exif_idx and keep_orientation and orientation and orientation != 1:
                 emit(0xE1, minimal_orientation_jpeg(orientation))
-                wrote_orientation = True
             # EXIF, XMP and every other APP1 block are dropped.
             continue
         if m == 0xE2:

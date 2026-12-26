@@ -173,9 +173,6 @@ def inspect_gif(data: bytes, *, keep_color_profile: bool = True,
                 text = raw[:cut + 19] if cut >= 0 else raw[:65536]
                 findings.extend(xmp_findings(text, "XMP"))
                 continue
-            if ident.startswith("XMP"):
-                findings.extend(xmp_findings(b.data[:65536], "XMP"))
-                continue
             text = _body_text(b.data)
             findings.append(text_finding(
                 "GIF application", f"Application extension '{ident.strip()}'",

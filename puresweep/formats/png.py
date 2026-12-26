@@ -105,14 +105,8 @@ def _chunk_text(chunk: PngChunk) -> tuple[str, str]:
 def _text_findings(chunk: PngChunk, key: str, value: str) -> list[Finding]:
     if key == "XML:com.adobe.xmp" or value.lstrip().startswith("<?xpacket") or "<x:xmpmeta" in value[:400]:
         return xmp_findings(value, "XMP")
-    key_low = key.lower()
     display_key = clean_text(key, 60) or "PNG text"
     return [text_finding("PNG text", display_key, value, detail_limit=170)]
-
-
-def _add_jsonlike_ai(ret: Finding, raw: str) -> Finding:
-    """Re-scan values for generator names that generic patterns might miss."""
-    return ret
 
 
 def inspect_png(data: bytes, *, keep_color_profile: bool = True,

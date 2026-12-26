@@ -72,15 +72,15 @@ def _env_int(name: str, default: int) -> int:
 
 
 def _max_bytes() -> int:
-    return _env_int("PURSEWEEP_MAX_BYTES", DEFAULT_MAX_BYTES)
+    return _env_int("PURESWEEP_MAX_BYTES", DEFAULT_MAX_BYTES)
 
 
 def _max_files() -> int:
-    return _env_int("PURSEWEEP_MAX_FILES", DEFAULT_MAX_FILES)
+    return _env_int("PURESWEEP_MAX_FILES", DEFAULT_MAX_FILES)
 
 
 def _max_total_bytes() -> int:
-    return _env_int("PURSEWEEP_MAX_TOTAL_BYTES", DEFAULT_MAX_TOTAL_BYTES)
+    return _env_int("PURESWEEP_MAX_TOTAL_BYTES", DEFAULT_MAX_TOTAL_BYTES)
 
 
 # ---------------------------------------------------------------------------
@@ -164,7 +164,7 @@ async def _read_upload(file: UploadFile, limit: int, *, what: str = "file") -> b
         if total > limit:
             raise FileTooLarge(
                 f"{what} exceeds the {_human_bytes(limit)} limit for this server "
-                "(set PURSEWEEP_MAX_BYTES to allow larger files)."
+                "(set PURESWEEP_MAX_BYTES to allow larger files)."
             )
         chunks.append(chunk)
     return b"".join(chunks)
@@ -372,7 +372,7 @@ def create_app() -> FastAPI:
         if len(files) > _max_files():
             raise FileTooLarge(
                 f"Too many files in one batch ({len(files)}); the limit is {_max_files()} "
-                "(set PURSEWEEP_MAX_FILES to raise it)."
+                "(set PURESWEEP_MAX_FILES to raise it)."
             )
         total_limit = _max_total_bytes()
         total_read = 0
@@ -383,7 +383,7 @@ def create_app() -> FastAPI:
             if remaining <= 0:
                 raise FileTooLarge(
                     f"The batch exceeds the {_human_bytes(total_limit)} total limit "
-                    "(set PURSEWEEP_MAX_TOTAL_BYTES to raise it)."
+                    "(set PURESWEEP_MAX_TOTAL_BYTES to raise it)."
                 )
             data = await _read_upload(upload, min(_max_bytes(), remaining), what=f"'{name}'")
             total_read += len(data)
@@ -399,8 +399,13 @@ def create_app() -> FastAPI:
                     else "unsupported_variant" if isinstance(exc, UnsupportedVariant)
                     else "invalid_media" if isinstance(exc, InvalidMedia) else "error"
                 )
+                status = (
+                    413 if isinstance(exc, FileTooLarge)
+                    else 415 if isinstance(exc, UnsupportedFormat)
+                    else 422
+                )
                 return JSONResponse(
-                    status_code=413 if isinstance(exc, FileTooLarge) else 422,
+                    status_code=status,
                     content={
                         "error": f"{name}: {message}",
                         "error_type": kind,

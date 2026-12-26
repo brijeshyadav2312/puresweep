@@ -1,4 +1,4 @@
-"""WAV (RIFF/WAVE) inspector and bit-exact cleaner.
+r"""WAV (RIFF/WAVE) inspector and bit-exact cleaner.
 
 Whitelist: only ``fmt ``, ``data``, ``ds64`` and ``fact`` survive. Every other
 chunk — LIST/INFO, bext, iXML, axml, \_PMX, ID3, C2PA, cue/labels, JUNK,
@@ -28,7 +28,7 @@ _INFO_NAMES = {
     "IKEY": "Keywords", "IMED": "Medium", "ICOP": "Copyright", "IARL": "Archival location",
     "ILNG": "Language", "IWRI": "Written by", "ICRP": "Cropped", "IDIT": "Date/time",
     "ISRF": "Source form", "ITOC": "Table of contents", "IADR": "Address",
-    "ICMT": "Comment", "IPRT": "Part", "ITRK": "Track",
+    "IPRT": "Part", "ITRK": "Track",
 }
 
 
@@ -109,8 +109,6 @@ def parse_wav(data: bytes) -> tuple[list[WavChunk], int, list[Finding]]:
         raise InvalidMedia("Malformed WAV: missing fmt chunk.")
     if not any(c.cid == b"data" for c in chunks):
         raise InvalidMedia("Malformed WAV: missing data chunk.")
-    if data[:4] == b"RF64":
-        raise UnsupportedVariant("RF64 files are recognised but not rewritten by the native engine.")
     trailing = data[limit:]
     if trailing:
         extra_findings.append(text_finding("Trailer", "Data after RIFF container",
@@ -129,6 +127,8 @@ def _findings_list(chunk: WavChunk) -> list[Finding]:
         while pos + 8 <= len(p):
             fourcc = p[pos:pos + 4].decode("latin-1", "replace")
             size = struct.unpack_from("<I", p, pos + 4)[0]
+            if pos + 8 + size > len(p):
+                break
             raw = p[pos + 8:pos + 8 + size]
             pos += 8 + size + (size & 1)
             value = _cstr(raw)
@@ -140,6 +140,8 @@ def _findings_list(chunk: WavChunk) -> list[Finding]:
         while pos + 8 <= len(p):
             fourcc = p[pos:pos + 4]
             size = struct.unpack_from("<I", p, pos + 4)[0]
+            if pos + 8 + size > len(p):
+                break
             raw = p[pos + 8:pos + 8 + size]
             pos += 8 + size + (size & 1)
             if fourcc in (b"labl", b"note"):
@@ -165,10 +167,10 @@ def _bext_findings(p: bytes) -> list[Finding]:
     out: list[Finding] = []
     fields = [
         ("Description", p[0:256]),
-        ("Originator", p[256:512]),
-        ("Originator reference", p[512:544]),
-        ("Origination date", p[544:554]),
-        ("Origination time", p[554:562]),
+        ("Originator", p[256:288]),
+        ("Originator reference", p[288:320]),
+        ("Origination date", p[320:330]),
+        ("Origination time", p[330:338]),
     ]
     for name, raw in fields:
         if len(raw) == 0:

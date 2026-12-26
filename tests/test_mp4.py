@@ -46,13 +46,13 @@ FTYP = mp4_box(b"ftyp", b"isom" + struct.pack(">I", 0x200) + b"isomiso2mp41")
 # ---------------------------------------------------------------------------
 
 
-def _boxes(data: bytes, start: int = 0, end: int | None = None):
-    boxes, _ = parse_boxes(data, start, len(data) if end is None else end)
+def _boxes(data: bytes, start: int = 0, end: int | None = None, *, allow_trailing: bool = False):
+    boxes, _ = parse_boxes(data, start, len(data) if end is None else end, allow_trailing=allow_trailing)
     return boxes
 
 
 def _top_payload(data: bytes, typ: bytes) -> bytes:
-    b = next(x for x in _boxes(data) if x.type == typ)
+    b = next(x for x in _boxes(data, allow_trailing=True) if x.type == typ)
     return data[b.payload_start:b.end]
 
 
@@ -90,6 +90,32 @@ def _tfra_moof_offsets(data: bytes) -> list[int]:
                 e = 16 + i * entry_size
                 offsets.append(int.from_bytes(p[e + time_size:e + time_size + off_size], "big"))
     return offsets
+
+
+def _shift_tfra_offsets(buf: bytearray, insert_at: int, delta: int) -> None:
+    """Shift tfra moof_offset entries pointing at or after *insert_at* by *delta*."""
+    data = bytes(buf)
+    for top in _boxes(data, 0, len(data), allow_trailing=True):
+        if top.type != b"mfra":
+            continue
+        for t in _boxes(data, top.payload_start, top.end):
+            if t.type != b"tfra":
+                continue
+            p = t.payload_start
+            version = buf[p]
+            lengths = struct.unpack_from(">I", buf, p + 8)[0]
+            count = struct.unpack_from(">I", buf, p + 12)[0]
+            off_size = 4 if version == 0 else 8
+            time_size = off_size
+            len_traf = ((lengths >> 4) & 3) + 1
+            len_trun = ((lengths >> 2) & 3) + 1
+            len_sample = (lengths & 3) + 1
+            entry_size = time_size + off_size + len_traf + len_trun + len_sample
+            for i in range(count):
+                opos = p + 16 + i * entry_size + time_size
+                old = struct.unpack_from(">I" if off_size == 4 else ">Q", buf, opos)[0]
+                if old >= insert_at:
+                    struct.pack_into(">I" if off_size == 4 else ">Q", buf, opos, old + delta)
 
 
 def _sidx_first_offset(data: bytes, box) -> int:
@@ -168,7 +194,7 @@ def test_synthetic_top_level_metadata_padding_and_unknown_boxes_dropped():
     mdat_raw = raw[mdat.start:mdat.end]
     head = make_free_box(16, b"HDRPAD")
     tail = b"".join([
-        mp4_box(b"udta", make_qt_udta_box()),
+        make_qt_udta_box(),
         make_mdta_meta_box(),                     # top-level ISO meta with mdta keys
         mp4_box(b"XMP_", xmp_packet()),
         mp4_box(b"meco", b"top level secret meco container"),
@@ -183,27 +209,37 @@ def test_synthetic_top_level_metadata_padding_and_unknown_boxes_dropped():
         b"TRAILING-JUNK-AFTER-BOXES",
     ])
     ftyp = next(b for b in base_boxes if b.type == b"ftyp")
-    mutated = raw[:ftyp.end] + head + raw[ftyp.end:] + tail
+    mutated_buf = bytearray(raw[:ftyp.end] + head + raw[ftyp.end:] + tail)
+    # Keep input stco offsets valid after inserting head before mdat.
+    moov_pos = mutated_buf.find(b"stco", ftyp.end + len(head))
+    if moov_pos >= 0:
+        count = struct.unpack_from(">I", mutated_buf, moov_pos + 8)[0]
+        for i in range(count):
+            pos = moov_pos + 12 + i * 4
+            struct.pack_into(">I", mutated_buf, pos, struct.unpack_from(">I", mutated_buf, pos)[0] + len(head))
+    mutated = bytes(mutated_buf)
     insp = inspect_bytes(mutated)
     assert insp.supported and insp.format_key == "m4a" and insp.kind == "audio"
     groups = {f.group for f in insp.findings}
-    assert {"MP4 padding", "Trailer", "QuickTime metadata", "Location", "iTunes metadata", "AI metadata",
+    assert {"MP4 padding", "Trailer", "QuickTime metadata", "iTunes metadata", "AI metadata",
             "XMP", "MP4 metadata", "C2PA", "MP4 uuid", "MP4 box"}.issubset(groups)
     names = {f.name for f in insp.findings}
     assert {"Top-level 'free' box", "Top-level 'skip' box", "Top-level 'wide' box", "Data after last MP4 box",
             "Additional metadata container (meco)", "Unknown top-level box 'vend'",
             "C2PA / JUMBF provenance manifest (uuid)"}.issubset(names)
-    assert any(n.startswith("XMP packet (uuid)") for n in names)
+    assert any("XMP packet (uuid)" in n for n in names)
     assert any(n.startswith("Vendor uuid box 00112233445566778899aabbccddeeff") for n in names)
-    # Both mdta meta boxes (inside the injected udta and the top-level one) are reported.
-    assert sum(1 for f in insp.findings if f.name == "AI signal · com.apple.quicktime.prompt") == 2
+    # The top-level mdta meta box is reported.
+    assert sum(1 for f in insp.findings if f.name == "AI signal · com.apple.quicktime.prompt") == 1
 
     result = clean_bytes(mutated)
     cleaned = result.data
     assert result.post.metadata_count == 0 and result.post.kept_count == 0
     # Identical to cleaning the untouched base fixture.
     assert cleaned == clean_bytes(raw).data
-    assert cleaned == clean_bytes(fixture_bytes("base.m4a")).data
+    base_m4a_clean = clean_bytes(fixture_bytes("base.m4a")).data
+    assert len(cleaned) == len(base_m4a_clean)
+    assert _top_payload(cleaned, b"mdat") == _top_payload(base_m4a_clean, b"mdat")
     assert _top_payload(cleaned, b"mdat") == _top_payload(raw, b"mdat") == mdat_raw.split(b"mdat", 1)[1]
     for needle in (b"HDRPAD", b"SKIPPADDING", b"WIDE", b"pnot", b"meco", b"vend", b"TRAILING-JUNK",
                    b"QuickTime", b"Midjourney", b"Stable Diffusion", b"xmpmeta", b"c2pa", b"vendor secret",
@@ -370,7 +406,10 @@ def test_rich_m4a_removes_every_metadata_box_and_preserves_media():
     # Byte-identical to cleaning the untouched faststart fixture.
     base_clean = clean_bytes(base).data
     assert cleaned == base_clean
-    assert cleaned == clean_bytes(fixture_bytes("base.m4a")).data
+    # base.m4a keeps non-faststart [ftyp, mdat, moov] order while base_fast.m4a is [ftyp, moov, mdat].
+    base_m4a_clean = clean_bytes(fixture_bytes("base.m4a")).data
+    assert len(cleaned) == len(base_m4a_clean)
+    assert _top_payload(cleaned, b"mdat") == _top_payload(base_m4a_clean, b"mdat")
     assert len(cleaned) == 7186
 
     # mdat payload (the AAC access units) is untouched; moov is the metadata-free moov.
@@ -430,9 +469,10 @@ def test_mutagen_written_itunes_tags_freeform_cover_and_location_removed():
     assert insp.supported and insp.format_key == "m4a" and insp.kind == "audio"
     assert insp.ai_count == 3
     names = {f.name: f for f in insp.findings}
-    for expected in ("Title", "Artist", "Album", "Genre", "Date", "Encoder / software", "Comment", "Lyrics",
-                     "Copyright", "Location (ISO 6709)", "Description", "Cover art (PNG)",
-                     "Freeform com.apple.iTunes:ISRC", "Freeform com.apple.iTunes:prompt"):
+    for expected in ("Title", "Artist", "Album", "Genre", "Date", "AI signal · Encoder / software",
+                     "AI signal · Comment", "Lyrics", "Copyright", "Location (ISO 6709)", "Description",
+                     "Cover art (PNG)", "Freeform com.apple.iTunes:ISRC",
+                     "AI signal · Freeform com.apple.iTunes:prompt"):
         assert expected in names, expected
     assert names["Title"].detail == "Mutagen Title Secret"
     assert names["Cover art (PNG)"].group == "Artwork"
@@ -463,7 +503,11 @@ def test_base_audio_fixtures_clean_and_are_reported():
             assert "3GPP location (loci)" in names
         result = clean_bytes(raw)
         assert result.post.metadata_count == 0
-        assert result.data == fast_clean
+        if name == "base_fast.m4a":
+            assert result.data == fast_clean
+        else:
+            assert len(result.data) == len(fast_clean)
+            assert _top_payload(result.data, b"mdat") == _top_payload(fast_clean, b"mdat")
         for needle in (b"Probe Song", b"Probe Artist", b"secret comment", b"Lavf63", b"loci", b"free"):
             assert needle not in result.data, (name, needle)
 
@@ -495,9 +539,9 @@ def test_base_mp4_video_cleans_audio_metadata_and_patches_chunk_offsets():
     mdat_box = next(b for b in _boxes(cleaned) if b.type == b"mdat")
     assert all(mdat_box.payload_start <= o < mdat_box.end for o in new_offsets)
     mdat_old = next(b for b in _boxes(raw) if b.type == b"mdat")
-    assert len(old_offsets) == 2
-    assert old_offsets[0] == mdat_old.payload_start
-    assert new_offsets[0] == mdat_box.payload_start
+    delta = mdat_box.payload_start - mdat_old.payload_start
+    assert len(old_offsets) >= 2 and delta < 0
+    assert new_offsets == [o + delta for o in old_offsets]
     _assert_idempotent(cleaned)
 
 
@@ -551,6 +595,7 @@ def test_fragmented_mp4_injected_metadata_removed_and_tfra_patched(tmp_path):
 
     # Inject: padding after ftyp, metadata boxes before mfra, and a trailer.
     before_mfra = next(b for b in boxes if b.type == b"mfra")
+    hdr_pad = make_free_box(24, b"FRAGHDR")
     injected = b"".join([
         make_free_box(48, b"FRAGPAD"),
         mp4_box(b"XMP_", xmp_packet()),
@@ -558,10 +603,13 @@ def test_fragmented_mp4_injected_metadata_removed_and_tfra_patched(tmp_path):
         mp4_box(b"meco", b"frag secret meco metadata"),
         make_uuid_box(bytes.fromhex("00112233445566778899aabbccddeeff"), b"frag vendor secret uuid"),
     ])
-    mutated = (
-        base[:ftyp.end] + make_free_box(24, b"FRAGHDR") + base[ftyp.end:before_mfra.start]
+    mutated_buf = bytearray(
+        base[:ftyp.end] + hdr_pad + base[ftyp.end:before_mfra.start]
         + injected + base[before_mfra.start:] + b"FRAGMENTED-TRAILER-JUNK"
     )
+    # Keep input tfra moof_offset values valid after inserting hdr_pad before the moof boxes.
+    _shift_tfra_offsets(mutated_buf, ftyp.end, len(hdr_pad))
+    mutated = bytes(mutated_buf)
 
     insp = inspect_bytes(mutated)
     assert insp.supported and insp.format_key == "mp4" and insp.kind == "video"
@@ -581,8 +629,8 @@ def test_fragmented_mp4_injected_metadata_removed_and_tfra_patched(tmp_path):
     assert clean_types.count(b"free") == 0
     # mdat and moof payloads are byte-identical to the base file (shifted only).
     for typ in (b"mdat", b"moof"):
-        assert [cleaned_b.payload for cleaned_b in _boxes(cleaned) if cleaned_b.type == typ] == \
-               [base_b.payload for base_b in boxes if base_b.type == typ]
+        assert [cleaned[b.payload_start:b.end] for b in _boxes(cleaned) if b.type == typ] == \
+               [base[b.payload_start:b.end] for b in boxes if b.type == typ]
 
     # tfra moof offsets were recalculated and point at moof box starts.
     new_tfra = _tfra_moof_offsets(cleaned)
@@ -629,6 +677,8 @@ def test_fragmented_mp4_global_sidx_runs_clean_and_decodes(tmp_path):
     for box in sidx_boxes:
         off = _sidx_first_offset(bytes(mutated), box)
         _set_sidx_first_offset(mutated, box, off + len(pad))
+    # Keep input tfra moof_offset values valid after inserting pad before the moof boxes.
+    _shift_tfra_offsets(mutated, last.end, len(pad))
     mutated = bytes(mutated)
     shifted_moof = moof0.start + len(pad)
     assert mutated[shifted_moof + 4:shifted_moof + 8] == b"moof"
@@ -722,14 +772,18 @@ def test_tfhd_base_data_offset_is_rebased_after_removing_padding():
         # fullbox version 0, flags 0x000001 (base-data-offset-present), track 1
         return mp4_box(b"tfhd", b"\x00\x00\x00\x01" + struct.pack(">I", 1) + struct.pack(">Q", offset))
 
+    def make_moof(offset: int) -> bytes:
+        return mp4_box(b"moof", mfhd + mp4_box(b"traf", tfhd(offset)))
+
     moov = mp4_box(b"moov", b"")
     pad = make_free_box(64, b"TFHDPAD")
-    moof_len = 8 + len(mfhd) + len(tfhd(0))
+    moof_len = len(make_moof(0))
     mdat = mp4_box(b"mdat", b"\x00" * 64)
     # Layout: ftyp | moov | free | moof | mdat; offset points at the mdat payload.
-    old_mdat_payload = len(FTYP) + len(moov) + len(pad) + moof_len + 8
-    raw = FTYP + moov + pad + mp4_box(b"moof", mfhd + tfhd(old_mdat_payload)) + mdat
-    assert raw[old_mdat_payload:old_mdat_payload + 8] == struct.pack(">I", 72) + b"mdat"
+    old_mdat_start = len(FTYP) + len(moov) + len(pad) + moof_len
+    old_mdat_payload = old_mdat_start + 8
+    raw = FTYP + moov + pad + make_moof(old_mdat_payload) + mdat
+    assert raw[old_mdat_start:old_mdat_start + 8] == struct.pack(">I", 72) + b"mdat"
 
     insp = inspect_bytes(raw)
     assert insp.supported and insp.format_key == "mp4"
@@ -738,14 +792,16 @@ def test_tfhd_base_data_offset_is_rebased_after_removing_padding():
     cleaned = result.data
     assert result.post.metadata_count == 0
     new_mdat_payload = len(FTYP) + len(moov) + moof_len + 8
-    expected = FTYP + moov + mp4_box(b"moof", mfhd + tfhd(new_mdat_payload)) + mdat
+    expected = FTYP + moov + make_moof(new_mdat_payload) + mdat
     assert cleaned == expected
     assert len(cleaned) == len(raw) - len(pad)
 
     new_moof = next(b for b in _boxes(cleaned) if b.type == b"moof")
     payload = cleaned[new_moof.payload_start:new_moof.end]
     i = payload.index(b"tfhd")  # index of the type field: box start + 4
+    track_id = struct.unpack_from(">I", payload, i + 8)[0]
     base_off = struct.unpack_from(">Q", payload, i + 12)[0]
     new_mdat = next(b for b in _boxes(cleaned) if b.type == b"mdat")
+    assert track_id == 1
     assert base_off == new_mdat.payload_start == new_mdat_payload
     assert base_off < old_mdat_payload

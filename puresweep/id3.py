@@ -31,7 +31,7 @@ _FRAME_NAMES = {
     "TSO2": "Album artist sort", "TCMP": "Compilation", "TDRC": "Recording date",
     "TDOR": "Original date", "TDRL": "Release date", "TYER": "Year", "TDAT": "Date",
     "TIME": "Time", "TRDA": "Recording dates", "TORY": "Original year",
-    "TSSE": "Encoder settings", "TENC": "Encoded by", "TIT1": "Content group",
+    "TSSE": "Encoder settings", "TENC": "Encoded by",
     "TXXX": "Custom tag", "WXXX": "Custom URL", "COMM": "Comment", "USLT": "Lyrics",
     "APIC": "Cover art", "PIC": "Cover art", "PRIV": "Private data",
     "GEOB": "Embedded object", "UFID": "Unique file ID", "MCDI": "Music CD ID",
@@ -43,7 +43,6 @@ _FRAME_NAMES = {
     "TMCL": "Musician credits", "EQU2": "Equalisation", "SEEK": "Seek",
     "ASPI": "Audio seek point", "CHAP": "Chapter", "CTOC": "Table of contents",
     "MVNM": "Movement name", "MVIN": "Movement number", "GRP1": "Grouping",
-    "TSO2": "Album artist sort",
 }
 
 _PIC_TYPES = {
@@ -270,7 +269,7 @@ def _parse_frames(tag: Id3Tag) -> list[Finding]:
             elif fid.startswith("W") and payload:
                 url = payload.split(b"\x00", 1)[0].decode("latin-1", "replace")
                 out.append(text_finding("ID3 tag", name, url))
-            elif fid in ("UFID", "MCDI", "PRIV", "RVA2", "PCNT", "POPM", "SYLT", "USER", "CHAP", "CTOC"):
+            elif fid in ("UFID", "MCDI", "RVA2", "PCNT", "POPM", "SYLT", "USER", "CHAP", "CTOC"):
                 text = clean_text(payload[:200].decode("latin-1", "replace"), 140)
                 out.append(text_finding("ID3 tag", name, text or human_bytes(len(payload))))
             else:
@@ -525,7 +524,6 @@ def parse_trailing_tags(data: bytes, floor: int = 0) -> tuple[int, list[Finding]
     end = len(data)
     findings: list[Finding] = []
     while end > floor:
-        matched = False
         # ID3v1 (+ optional TAG+ enhanced block)
         if end - 128 >= floor and data[end - 128:end - 125] == b"TAG":
             start = end - 128
@@ -535,7 +533,6 @@ def parse_trailing_tags(data: bytes, floor: int = 0) -> tuple[int, list[Finding]
                 start -= 227
                 findings.extend(id3v1_ext_findings(data[start:start + 227]))
             end = start
-            matched = True
             continue
         ape = apev2_at_end(data, end, floor)
         if ape is not None:
@@ -556,7 +553,6 @@ def parse_trailing_tags(data: bytes, floor: int = 0) -> tuple[int, list[Finding]
         if tag is not None and tag.offset >= floor:
             findings.extend(id3v2_findings(tag))
             end = tag.offset
-            matched = True
             continue
         break
     return end, findings
