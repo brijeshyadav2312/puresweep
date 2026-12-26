@@ -46,16 +46,67 @@
   function $(id) { return document.getElementById(id); }
 
   // ------------------------------------------------------------------ state
+  const PREFS_KEY = 'puresweep.prefs.v1';
+  const DEFAULT_PREFS = {
+    theme: 'system',          // system | light | dark
+    density: 'detailed',      // detailed | compact
+    groupView: false,
+    filenamePattern: '{name}.clean.{ext}',
+    reportFormat: 'json',     // json | csv | md
+    skipCleanInZip: false,
+    concurrency: 3,
+    watchlist: '',
+  };
+
+  function loadPrefs() {
+    try {
+      const raw = localStorage.getItem(PREFS_KEY);
+      if (!raw) return { ...DEFAULT_PREFS };
+      const parsed = JSON.parse(raw);
+      return {
+        theme: ['system', 'light', 'dark'].includes(parsed.theme) ? parsed.theme : 'system',
+        density: ['detailed', 'compact'].includes(parsed.density) ? parsed.density : 'detailed',
+        groupView: Boolean(parsed.groupView),
+        filenamePattern: typeof parsed.filenamePattern === 'string' && parsed.filenamePattern.trim()
+          ? parsed.filenamePattern.trim() : DEFAULT_PREFS.filenamePattern,
+        reportFormat: ['json', 'csv', 'md'].includes(parsed.reportFormat) ? parsed.reportFormat : 'json',
+        skipCleanInZip: Boolean(parsed.skipCleanInZip),
+        concurrency: [1, 2, 3, 4, 6].includes(Number(parsed.concurrency)) ? Number(parsed.concurrency) : 3,
+        watchlist: typeof parsed.watchlist === 'string' ? parsed.watchlist : '',
+      };
+    } catch (_) {
+      return { ...DEFAULT_PREFS };
+    }
+  }
+
+  function savePrefs() {
+    try { localStorage.setItem(PREFS_KEY, JSON.stringify(state.prefs)); } catch (_) { /* ignore quota */ }
+  }
+
   const state = {
     items: [],
     nextId: 1,
     options: { keep_color_profile: true, keep_orientation: true },
+    prefs: loadPrefs(),
+    queueFilter: 'all',
+    queueSort: 'added',
+    activeController: null,
+    progress: { active: false, done: 0, total: 0, label: '' },
     busy: false, // a ZIP is being built
-    limits: { maxBytes: 512 * 1024 * 1024, maxFiles: 64 },
+    limits: { maxBytes: 512 * 1024 * 1024, maxFiles: 64, maxTotalBytes: 1024 * 1024 * 1024, formats: 11 },
   };
 
   const dom = {
     studio: $('studio-box'),
+    homeView: $('home-view'),
+    studioPage: $('studio-page'),
+    homeNav: $('home-nav'),
+    studioNav: $('studio-nav'),
+    backHomeBtn: $('back-home-btn'),
+    homeResumeBar: $('home-resume-bar'),
+    homeResumeText: $('home-resume-text'),
+    resumeStudioBtn: $('resume-studio-btn'),
+    openNamingPrefs: $('open-naming-prefs'),
     dropzone: $('dropzone'),
     fileInput: $('file-input'),
     workspace: $('workspace'),
@@ -65,8 +116,43 @@
     cleanAllLabel: $('clean-all-label'),
     clearBtn: $('clear-btn'),
     addBtn: $('add-btn'),
+    exportBtn: $('export-btn'),
     optColor: $('opt-color'),
     optOrientation: $('opt-orientation'),
+    presetBalanced: $('preset-balanced'),
+    presetMax: $('preset-max'),
+    namingPreviewInline: $('naming-preview-inline'),
+    progressWrap: $('progress-wrap'),
+    progressFill: $('progress-fill'),
+    progressLabel: $('progress-label'),
+    cancelBtn: $('cancel-btn'),
+    queueFilters: $('queue-filters'),
+    queueSort: $('queue-sort'),
+    densityBtn: $('density-btn'),
+    selectAllBtn: $('select-all-btn'),
+    selectAiBtn: $('select-ai-btn'),
+    removeSelectedBtn: $('remove-selected-btn'),
+    themeToggle: $('theme-toggle'),
+    themeToggleIcon: $('theme-toggle-icon'),
+    settingsBtn: $('settings-btn'),
+    settingsBackdrop: $('settings-backdrop'),
+    settingsDrawer: $('settings-drawer'),
+    settingsClose: $('settings-close'),
+    prefTheme: $('pref-theme'),
+    prefDensity: $('pref-density'),
+    prefGroupView: $('pref-group-view'),
+    prefPattern: $('pref-pattern'),
+    prefPatternPreview: $('pref-pattern-preview'),
+    prefReportFmt: $('pref-report-fmt'),
+    prefSkipClean: $('pref-skip-clean'),
+    prefConcurrency: $('pref-concurrency'),
+    prefWatchlist: $('pref-watchlist'),
+    prefReset: $('pref-reset'),
+    prefDone: $('pref-done'),
+    diagMaxBytes: $('diag-max-bytes'),
+    diagMaxFiles: $('diag-max-files'),
+    diagMaxTotal: $('diag-max-total'),
+    diagFormats: $('diag-formats'),
     toasts: $('toasts'),
     limitHint: $('limit-hint'),
     versionLabel: $('version-label'),
@@ -186,6 +272,114 @@
     return m ? m[1].trim() : '';
   }
 
+  function formatOutputName(originalName) {
+    const pattern = (state.prefs.filenamePattern || DEFAULT_PREFS.filenamePattern).trim();
+    const i = (originalName || '').lastIndexOf('.');
+    const stem = i > 0 ? originalName.slice(0, i) : (originalName || 'file');
+    const ext = i > 0 ? originalName.slice(i + 1) : '';
+    const date = new Date().toISOString().slice(0, 10);
+    let out = pattern
+      .replace(/\{name\}/gi, stem)
+      .replace(/\{ext\}/gi, ext)
+      .replace(/\{date\}/gi, date);
+    out = out.replace(/[\\/:*?"<>|]/g, '_').replace(/\.$/, '').trim();
+    if (!out) out = cleanedName(originalName || 'file');
+    return out;
+  }
+
+  function watchlistTerms() {
+    return (state.prefs.watchlist || '')
+      .split(/[\n,;]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter((s) => s.length >= 2);
+  }
+
+  function matchesWatchlist(f) {
+    const terms = watchlistTerms();
+    if (!terms.length) return [];
+    const hay = `${f.name || ''} ${f.detail || ''}`.toLowerCase();
+    return terms.filter((t) => hay.includes(t));
+  }
+
+  async function copyText(text, label) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(`Copied ${label || 'to clipboard'}.`, 'ok', { timeout: 2500 });
+    } catch (_) {
+      toast('Clipboard access was denied by the browser.', 'error', { timeout: 3500 });
+    }
+  }
+
+  function resolveTheme(pref) {
+    if (pref === 'light' || pref === 'dark') return pref;
+    return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+
+  function applyTheme() {
+    const resolved = resolveTheme(state.prefs.theme);
+    document.documentElement.dataset.theme = resolved;
+    if (dom.themeToggleIcon) {
+      const use = dom.themeToggleIcon.querySelector('use');
+      if (use) use.setAttribute('href', resolved === 'dark' ? '#i-sun' : '#i-moon');
+    }
+  }
+
+  function applyDensity() {
+    const compact = state.prefs.density === 'compact';
+    if (dom.studio) dom.studio.classList.toggle('is-compact', compact);
+    if (dom.studioPage) dom.studioPage.classList.toggle('is-compact', compact);
+    if (dom.densityBtn) dom.densityBtn.textContent = compact ? 'Detailed' : 'Compact';
+  }
+
+  function showView(view) {
+    const isStudio = view === 'studio';
+    if (dom.homeView) dom.homeView.hidden = isStudio;
+    if (dom.studioPage) dom.studioPage.hidden = !isStudio;
+    if (dom.homeNav) dom.homeNav.hidden = isStudio;
+    if (dom.studioNav) dom.studioNav.hidden = !isStudio;
+    const targetHash = isStudio ? '#/studio' : '#/';
+    if (window.location.hash !== targetHash) {
+      history.pushState(null, '', targetHash);
+    }
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+
+  function syncPresetsUi() {
+    const balanced = state.options.keep_color_profile && state.options.keep_orientation;
+    const maxPriv = !state.options.keep_color_profile && !state.options.keep_orientation;
+    if (dom.presetBalanced) {
+      dom.presetBalanced.classList.toggle('is-active', balanced);
+      dom.presetBalanced.setAttribute('aria-pressed', balanced ? 'true' : 'false');
+    }
+    if (dom.presetMax) {
+      dom.presetMax.classList.toggle('is-active', maxPriv);
+      dom.presetMax.setAttribute('aria-pressed', maxPriv ? 'true' : 'false');
+    }
+    const sample = formatOutputName('photo.jpg');
+    if (dom.prefPatternPreview) dom.prefPatternPreview.textContent = sample;
+    if (dom.namingPreviewInline) {
+      dom.namingPreviewInline.replaceChildren('Output: ', el('code', { text: sample }));
+    }
+  }
+
+  function syncPrefsControls() {
+    if (dom.prefTheme) dom.prefTheme.value = state.prefs.theme;
+    if (dom.prefDensity) dom.prefDensity.value = state.prefs.density;
+    if (dom.prefGroupView) dom.prefGroupView.checked = state.prefs.groupView;
+    if (dom.prefPattern) dom.prefPattern.value = state.prefs.filenamePattern;
+    if (dom.prefReportFmt) dom.prefReportFmt.value = state.prefs.reportFormat;
+    if (dom.prefSkipClean) dom.prefSkipClean.checked = state.prefs.skipCleanInZip;
+    if (dom.prefConcurrency) dom.prefConcurrency.value = String(state.prefs.concurrency);
+    if (dom.prefWatchlist) dom.prefWatchlist.value = state.prefs.watchlist;
+    if (dom.diagMaxBytes) dom.diagMaxBytes.textContent = formatBytes(state.limits.maxBytes);
+    if (dom.diagMaxFiles) dom.diagMaxFiles.textContent = String(state.limits.maxFiles);
+    if (dom.diagMaxTotal) dom.diagMaxTotal.textContent = formatBytes(state.limits.maxTotalBytes);
+    if (dom.diagFormats) dom.diagFormats.textContent = String(state.limits.formats);
+    applyTheme();
+    applyDensity();
+    syncPresetsUi();
+  }
+
   function readCleanHeaders(res) {
     const h = res.headers;
     const n = (k) => { const raw = h.get(k); const v = raw == null ? NaN : Number(raw); return Number.isFinite(v) ? v : 0; };
@@ -200,6 +394,7 @@
       postRemaining: n('X-PureSweep-Post-Remaining'),
       verified: h.get('X-PureSweep-Verified') === 'true',
       sha256: h.get('X-PureSweep-Sha256') || '',
+      sha256Before: h.get('X-PureSweep-Sha256-Before') || '',
       summary: h.get('X-PureSweep-Summary') || '',
       files: n('X-PureSweep-Files'),
     };
@@ -219,20 +414,44 @@
   }
 
   // --------------------------------------------------------------- inspection
-  async function inspectItem(item) {
+  function ensureUi(item) {
+    if (!item.ui) item.ui = {};
+    if (item.ui.notesOpen === undefined) item.ui.notesOpen = false;
+    if (item.ui.findingsSearch === undefined) item.ui.findingsSearch = '';
+    if (item.ui.findingsAction === undefined) item.ui.findingsAction = 'all';
+    if (item.ui.findingsGroup === undefined) item.ui.findingsGroup = '';
+    if (item.ui.groupView === undefined) item.ui.groupView = state.prefs.groupView;
+    if (item.ui.expanded === undefined) item.ui.expanded = false;
+    if (item.ui.verifyOpen === undefined) item.ui.verifyOpen = false;
+    return item.ui;
+  }
+
+  function revokeItemThumb(item) {
+    if (item && item.thumbUrl) {
+      try { URL.revokeObjectURL(item.thumbUrl); } catch (_) { /* ignore */ }
+      item.thumbUrl = null;
+    }
+  }
+
+  async function inspectItem(item, signal) {
     item.status = 'inspecting';
     item.inspection = null;
     item.error = null;
     item.clean = null;
     item.cleanError = null;
-    item.ui = { notesOpen: false };
+    ensureUi(item);
     const fd = new FormData();
     fd.append('file', item.file, item.name);
     appendOptions(fd);
     let res;
     try {
-      res = await fetch('/api/inspect', { method: 'POST', body: fd });
-    } catch (_) {
+      res = await fetch('/api/inspect', { method: 'POST', body: fd, signal });
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        item.status = 'error';
+        item.error = 'Inspection cancelled.';
+        return;
+      }
       item.status = 'error';
       item.error = 'Could not reach the local PureSweep server. Is it still running?';
       return;
@@ -267,21 +486,36 @@
 
   async function runInspectPool(items, concurrency) {
     if (!items.length) return;
+    if (state.activeController) {
+      try { state.activeController.abort(); } catch (_) { /* ignore */ }
+    }
+    const controller = new AbortController();
+    state.activeController = controller;
+    state.progress = { active: true, done: 0, total: items.length, label: `Inspecting 0 / ${items.length}…` };
+    renderProgress();
+
     let index = 0;
-    const limit = Math.min(concurrency || 3, items.length);
+    const limit = Math.min(concurrency || state.prefs.concurrency || 3, items.length);
     const worker = async () => {
-      while (index < items.length) {
+      while (index < items.length && !controller.signal.aborted) {
         const item = items[index++];
         try {
-          await inspectItem(item);
+          await inspectItem(item, controller.signal);
         } catch (err) {
           item.status = 'error';
           item.error = (err && err.message) || 'Inspection failed unexpectedly.';
         }
+        state.progress.done += 1;
+        state.progress.label = `Inspecting ${state.progress.done} / ${state.progress.total}…`;
         render();
       }
     };
     await Promise.all(Array.from({ length: limit }, () => worker()));
+    if (state.activeController === controller) {
+      state.activeController = null;
+      state.progress = { active: false, done: 0, total: 0, label: '' };
+      renderProgress();
+    }
   }
 
   function retryInspect(item) {
@@ -306,18 +540,30 @@
       const key = `${file.name}::${file.size}::${file.lastModified}`;
       if (state.items.some((i) => i.key === key)) { dupes += 1; continue; }
       if (file.size > state.limits.maxBytes) oversized += 1;
+      const isImg = IMAGE_EXT.has(extOf(file.name)) || (file.type || '').startsWith('image/');
+      const thumbUrl = isImg ? URL.createObjectURL(file) : null;
       const item = {
         id: state.nextId++,
         key,
         file,
         name: file.name,
         size: file.size,
+        thumbUrl,
+        selected: false,
         status: 'inspecting',
         inspection: null,
         error: null,
         clean: null,
         cleanError: null,
-        ui: { notesOpen: false },
+        ui: {
+          notesOpen: false,
+          findingsSearch: '',
+          findingsAction: 'all',
+          findingsGroup: '',
+          groupView: state.prefs.groupView,
+          expanded: false,
+          verifyOpen: false,
+        },
       };
       state.items.push(item);
       fresh.push(item);
@@ -326,11 +572,14 @@
     if (oversized) toast(`${oversized} ${plural(oversized, 'file exceeds', 'files exceed')} the ${formatBytes(state.limits.maxBytes)} per-file limit and will be reported as too large.`, 'info');
     if (!fresh.length) return;
     render();
-    runInspectPool(fresh, 3);
+    showView('studio');
+    runInspectPool(fresh, state.prefs.concurrency);
   }
 
   function removeItem(id) {
     if (state.busy) return;
+    const found = state.items.find((i) => i.id === id);
+    if (found) revokeItemThumb(found);
     state.items = state.items.filter((i) => i.id !== id);
     render();
   }
@@ -338,8 +587,23 @@
   function clearAll() {
     if (state.busy) return;
     if (!state.items.length) return;
+    if (state.activeController) {
+      try { state.activeController.abort(); } catch (_) { /* ignore */ }
+    }
+    for (const item of state.items) revokeItemThumb(item);
     state.items = [];
     render();
+    showView('home');
+  }
+
+  function removeSelected() {
+    if (state.busy) return;
+    const selected = state.items.filter((i) => i.selected);
+    if (!selected.length) return;
+    for (const item of selected) revokeItemThumb(item);
+    state.items = state.items.filter((i) => !i.selected);
+    render();
+    toast(`Removed ${selected.length} selected ${plural(selected.length, 'file')}.`, 'info', { timeout: 3000 });
   }
 
   // ------------------------------------------------------------ option change
@@ -347,6 +611,7 @@
     if (state.busy) return;
     state.options.keep_color_profile = dom.optColor.checked;
     state.options.keep_orientation = dom.optOrientation.checked;
+    syncPresetsUi();
     const items = state.items.slice();
     if (!items.length) return;
     for (const item of items) {
@@ -355,18 +620,37 @@
       item.error = null;
       item.clean = null;
       item.cleanError = null;
-      item.ui = { notesOpen: false };
+      ensureUi(item).findingsGroup = '';
     }
     render();
-    runInspectPool(items, 3).then(() => {
+    runInspectPool(items, state.prefs.concurrency).then(() => {
       if (items.length) toast(`Re-inspected ${items.length} ${plural(items.length, 'file')} with the updated options.`, 'info', { timeout: 4000 });
     });
+  }
+
+  function applyPreset(preset) {
+    if (state.busy) return;
+    if (preset === 'balanced') {
+      dom.optColor.checked = true;
+      dom.optOrientation.checked = true;
+    } else if (preset === 'max') {
+      dom.optColor.checked = false;
+      dom.optOrientation.checked = false;
+    }
+    onOptionsChange();
   }
 
   // ----------------------------------------------------------------- cleaning
   async function cleanItem(item) {
     if (state.busy || !item.inspection || !item.inspection.supported) return;
     if (item.status !== 'ready' && item.status !== 'cleaned') return;
+    // Instant re-download from cached blob when already cleaned with the same options.
+    if (item.status === 'cleaned' && item.clean && item.clean.blob) {
+      const outName = formatOutputName(item.name);
+      triggerDownload(item.clean.blob, outName);
+      toast(`Downloaded ${outName}.`, 'ok', { timeout: 2500 });
+      return;
+    }
     item.status = 'cleaning';
     item.cleanError = null;
     render();
@@ -384,7 +668,7 @@
       }
       const meta = readCleanHeaders(res);
       const blob = await res.blob();
-      const outName = meta.outputName || cleanedName(item.name);
+      const outName = formatOutputName(item.name) || meta.outputName || cleanedName(item.name);
       triggerDownload(blob, outName);
 
       // Re-inspect the actual output so the card reflects the verified state.
@@ -407,9 +691,11 @@
         bytesBefore,
         bytesAfter,
         sha256: meta.sha256,
+        sha256Before: meta.sha256Before,
         verified: meta.verified,
         summary: meta.summary,
         post,
+        blob,
         outputName: outName,
       };
       item.status = meta.verified ? 'cleaned' : 'ready';
@@ -429,25 +715,44 @@
     render();
   }
 
+  function batchTargets() {
+    const selected = state.items.filter((i) => i.selected && i.inspection && i.inspection.supported && (i.status === 'ready' || i.status === 'cleaned'));
+    let pool = selected.length
+      ? selected
+      : state.items.filter((i) => i.inspection && i.inspection.supported && (i.status === 'ready' || i.status === 'cleaned'));
+    if (state.prefs.skipCleanInZip) {
+      pool = pool.filter((i) => !i.inspection.already_clean);
+    }
+    return pool;
+  }
+
   async function cleanAll() {
     if (state.busy) return;
     const pending = state.items.some((i) => i.status === 'inspecting' || i.status === 'cleaning');
     if (pending) return;
-    const supported = state.items.filter((i) => i.inspection && i.inspection.supported && (i.status === 'ready' || i.status === 'cleaned'));
-    if (!supported.length) return;
+    const supported = batchTargets();
+    if (!supported.length) {
+      toast(state.prefs.skipCleanInZip ? 'No files with removable metadata to include in the ZIP.' : 'No supported files ready to clean.', 'info');
+      return;
+    }
     if (supported.length > state.limits.maxFiles) {
       toast(`This server accepts at most ${state.limits.maxFiles} files per ZIP. Remove a few or download them one by one.`, 'error');
       return;
     }
+    const controller = new AbortController();
+    state.activeController = controller;
     state.busy = true;
+    state.progress = { active: true, done: 0, total: 1, label: `Building ZIP for ${supported.length} ${plural(supported.length, 'file')}…` };
     render();
     try {
       const fd = new FormData();
       for (const item of supported) fd.append('files', item.file, item.name);
       appendOptions(fd);
-      const res = await fetch('/api/clean-zip', { method: 'POST', body: fd });
+      const res = await fetch('/api/clean-zip', { method: 'POST', body: fd, signal: controller.signal });
       if (!res.ok) {
         state.busy = false;
+        state.activeController = null;
+        state.progress = { active: false, done: 0, total: 0, label: '' };
         render();
         toast(await readError(res), 'error');
         return;
@@ -462,9 +767,11 @@
           bytesBefore: item.size,
           bytesAfter: null,
           sha256: '',
+          sha256Before: '',
           verified: meta.verified,
           summary: '',
           post: null,
+          blob: null,
           outputName: outName,
         };
         if (meta.verified) item.status = 'cleaned';
@@ -479,11 +786,71 @@
         'ok',
         { icon: 'archive', timeout: 8000 }
       );
-    } catch (_) {
-      toast('Could not reach the local PureSweep server. Is it still running?', 'error');
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        toast('ZIP build cancelled.', 'info', { timeout: 3000 });
+      } else {
+        toast('Could not reach the local PureSweep server. Is it still running?', 'error');
+      }
     }
     state.busy = false;
+    state.activeController = null;
+    state.progress = { active: false, done: 0, total: 0, label: '' };
     render();
+  }
+
+  function exportReport() {
+    if (!state.items.length) return;
+    const fmt = state.prefs.reportFormat || 'json';
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    if (fmt === 'json') {
+      const payload = {
+        tool: 'PureSweep',
+        generated_at: new Date().toISOString(),
+        options: state.options,
+        files: state.items.map((item) => ({
+          name: item.name,
+          size: item.size,
+          status: item.status,
+          inspection: item.inspection,
+          clean: item.clean ? {
+            bytes_before: item.clean.bytesBefore,
+            bytes_after: item.clean.bytesAfter,
+            sha256_before: item.clean.sha256Before,
+            sha256_after: item.clean.sha256,
+            verified: item.clean.verified,
+            output_name: item.clean.outputName,
+          } : null,
+        })),
+      };
+      triggerDownload(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }), `puresweep-report-${stamp}.json`);
+    } else if (fmt === 'csv') {
+      const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const rows = [['Name', 'Format', 'Status', 'Bytes Before', 'Bytes After', 'Removed Items', 'AI Signals', 'Kept Items', 'Verified', 'SHA-256 After']];
+      for (const item of state.items) {
+        const insp = item.inspection || {};
+        const c = item.clean || {};
+        rows.push([
+          item.name, insp.format || '', item.status, item.size,
+          c.bytesAfter ?? '', insp.metadata_count ?? '', insp.ai_count ?? '',
+          insp.kept_count ?? '', c.verified ? 'true' : 'false', c.sha256 || '',
+        ]);
+      }
+      const csv = rows.map((r) => r.map(esc).join(',')).join('\r\n');
+      triggerDownload(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `puresweep-report-${stamp}.csv`);
+    } else {
+      const lines = ['# PureSweep Report', '', `Generated: ${new Date().toISOString()}`, ''];
+      lines.push('| File | Format | Status | Removable | AI Signals | Kept | Saved |');
+      lines.push('| --- | --- | --- | ---: | ---: | ---: | ---: |');
+      for (const item of state.items) {
+        const insp = item.inspection || {};
+        const c = item.clean;
+        const saved = c && c.bytesAfter != null ? formatBytes(Math.max(0, c.bytesBefore - c.bytesAfter)) : '—';
+        lines.push(`| ${item.name} | ${insp.format || '—'} | ${item.status} | ${insp.metadata_count ?? 0} | ${insp.ai_count ?? 0} | ${insp.kept_count ?? 0} | ${saved} |`);
+      }
+      triggerDownload(new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' }), `puresweep-report-${stamp}.md`);
+    }
+    toast(`Exported ${fmt.toUpperCase()} report.`, 'ok', { timeout: 3000 });
   }
 
   // ------------------------------------------------------------------ render
@@ -551,6 +918,8 @@
 
   function findingRow(f) {
     const kept = f.action === 'kept';
+    const watchHits = matchesWatchlist(f);
+    const isGps = (f.group || '').toLowerCase().includes('gps') || (f.group || '').toLowerCase().includes('location');
     const row = el('li', { class: `finding${kept ? ' finding-kept' : ''}${!kept && f.ai_signal ? ' finding-ai' : ''}` });
     row.append(el('span', { class: `act${kept ? ' act-kept' : ''}`, text: kept ? 'Kept' : 'Removed' }));
     const main = el('div', { class: 'finding-main' });
@@ -562,10 +931,24 @@
     main.append(title);
     if (f.detail) main.append(el('div', { class: 'finding-detail', text: f.detail }));
     const labels = Array.isArray(f.ai_labels) ? f.ai_labels : [];
-    if (!kept && f.ai_signal && labels.length) {
+    if ((!kept && f.ai_signal && labels.length) || watchHits.length) {
       const tags = el('div', { class: 'finding-tags' });
-      labels.slice(0, 4).forEach((label) => tags.append(el('span', { class: 'tag tag-ai' }, label)));
+      if (!kept && f.ai_signal) {
+        labels.slice(0, 4).forEach((label) => tags.append(el('span', { class: 'tag tag-ai' }, label)));
+      }
+      if (watchHits.length) {
+        tags.append(el('span', { class: 'tag tag-watch', text: `Watchlist: ${watchHits.slice(0, 2).join(', ')}` }));
+      }
       main.append(tags);
+    }
+    if (isGps && f.detail) {
+      main.append(el('div', { class: 'finding-actions' },
+        el('button', {
+          type: 'button',
+          class: 'mini-copy-btn',
+          onclick: (e) => { e.stopPropagation(); copyText(f.detail, 'location'); },
+        }, icon('copy'), 'Copy location')
+      ));
     }
     row.append(main);
     return row;
@@ -573,6 +956,8 @@
 
   function cleanedBanner(item) {
     const c = item.clean;
+    const ui = ensureUi(item);
+    const wrap = el('div', { class: 'cleaned-stack' });
     const banner = el('div', { class: 'cleaned-banner' }, icon('check-circle'));
     const main = el('div', { class: 'cleaned-main' });
     if (c.viaZip) {
@@ -589,15 +974,42 @@
         main.append(el('span', { class: 'cleaned-stats', text: stats }));
       }
       if (c.sha256) {
-        main.append(el('code', {
-          class: 'cleaned-hash',
-          title: `SHA-256 of the cleaned file: ${c.sha256}`,
-          text: `sha256 ${c.sha256.slice(0, 16)}…`,
-        }));
+        const row = el('div', { class: 'verify-hash-row' },
+          el('code', {
+            class: 'cleaned-hash',
+            title: `SHA-256 of the cleaned file: ${c.sha256}`,
+            text: `sha256 ${c.sha256.slice(0, 16)}…`,
+          }),
+          el('button', {
+            type: 'button',
+            class: 'mini-copy-btn',
+            onclick: () => copyText(c.sha256, 'cleaned SHA-256'),
+          }, icon('copy'), 'Copy'),
+          el('button', {
+            type: 'button',
+            class: 'mini-copy-btn',
+            onclick: () => { ui.verifyOpen = !ui.verifyOpen; render(); },
+          }, ui.verifyOpen ? 'Hide diff' : 'Verify diff')
+        );
+        main.append(row);
       }
     }
     banner.append(main);
-    return banner;
+    wrap.append(banner);
+
+    if (!c.viaZip && ui.verifyOpen) {
+      const post = c.post;
+      const box = el('div', { class: 'verify-box' },
+        el('div', { class: 'verify-grid' },
+          el('div', { class: 'verify-cell' }, el('span', { text: 'Bytes before → after' }), el('strong', { text: `${c.bytesBefore.toLocaleString()} → ${c.bytesAfter.toLocaleString()}` })),
+          el('div', { class: 'verify-cell' }, el('span', { text: 'Re-inspection status' }), el('strong', { text: post ? `${post.metadata_count} removable · ${post.kept_count} kept` : 'Verified by server' })),
+          c.sha256Before ? el('div', { class: 'verify-cell' }, el('span', { text: 'Original SHA-256' }), el('code', { text: c.sha256Before })) : null,
+          c.sha256 ? el('div', { class: 'verify-cell' }, el('span', { text: 'Cleaned SHA-256' }), el('code', { text: c.sha256 })) : null
+        )
+      );
+      wrap.append(box);
+    }
+    return wrap;
   }
 
   function buildBody(item) {
@@ -697,6 +1109,7 @@
       ));
     }
 
+    const ui = ensureUi(item);
     const groups = Array.isArray(insp.groups) ? insp.groups : [];
     if (groups.length) {
       const row = el('div', { class: 'group-row', 'aria-label': 'Finding groups' });
@@ -707,28 +1120,88 @@
         const total = removed + kept;
         const keptOnly = removed === 0 && kept > 0;
         const tone = keptOnly ? ' chip-kept' : (ai > 0 ? ' chip-ai' : '');
-        const title = `${removed} removed, ${kept} kept${ai ? `, ${ai} AI/provenance ${plural(ai, 'signal')}` : ''}`;
-        row.append(el('span', { class: `chip${tone}`, title }, g.group, el('b', { text: `×${total}` })));
+        const selected = ui.findingsGroup === g.group;
+        const title = `${removed} removed, ${kept} kept${ai ? `, ${ai} AI/provenance ${plural(ai, 'signal')}` : ''} — click to filter`;
+        row.append(el('button', {
+          type: 'button',
+          class: `chip${tone}${selected ? ' is-selected' : ''}`,
+          'aria-pressed': selected ? 'true' : 'false',
+          title,
+          onclick: () => {
+            ui.findingsGroup = selected ? '' : g.group;
+            ui.findingsOpen = true;
+            render();
+          },
+        }, g.group, el('b', { text: `×${total}` })));
       }
       nodes.push(row);
     }
 
     if (findings.length) {
       const sorted = sortFindings(findings);
+      const q = (ui.findingsSearch || '').trim().toLowerCase();
+      const filtered = sorted.filter((f) => {
+        if (ui.findingsGroup && f.group !== ui.findingsGroup) return false;
+        if (ui.findingsAction === 'removed' && f.action === 'kept') return false;
+        if (ui.findingsAction === 'kept' && f.action !== 'kept') return false;
+        if (ui.findingsAction === 'ai' && (!f.ai_signal || f.action === 'kept')) return false;
+        if (q) {
+          const hay = `${f.group || ''} ${f.name || ''} ${f.detail || ''} ${(f.ai_labels || []).join(' ')}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
       const removedCount = findings.filter((f) => f.action !== 'kept').length;
       const keptCount = findings.length - removedCount;
-      const open = item.ui && item.ui.findingsOpen !== undefined ? item.ui.findingsOpen : sorted.length <= 8;
+      const open = ui.findingsOpen !== undefined ? ui.findingsOpen : sorted.length <= 8;
       const det = el('details', { class: 'details' });
       if (open) det.open = true;
       det.append(el('summary', {},
         icon('chevron', 'icon chev'),
         'Findings',
-        el('span', { class: 'count', text: `${removedCount} removed · ${keptCount} kept` })
+        el('span', { class: 'count', text: `${filtered.length} shown · ${removedCount} removed · ${keptCount} kept` })
       ));
-      const list = el('ul', { class: 'findings-list' });
-      for (const f of sorted) list.append(findingRow(f));
-      det.append(list);
-      det.addEventListener('toggle', () => { item.ui.findingsOpen = det.open; });
+
+      const fbar = el('div', { class: 'findings-toolbar' });
+      const searchInput = el('input', {
+        type: 'search',
+        class: 'findings-search',
+        placeholder: 'Filter findings…',
+        value: ui.findingsSearch || '',
+        'aria-label': 'Filter findings',
+      });
+      searchInput.addEventListener('input', (e) => {
+        ui.findingsSearch = e.target.value;
+        const listWrap = det.querySelector('.findings-content');
+        if (listWrap) listWrap.replaceWith(renderFindingsContent(item, sorted));
+      });
+      const actionSelect = el('select', { class: 'ui-select', 'aria-label': 'Filter by action' },
+        el('option', { value: 'all', text: 'All actions' }),
+        el('option', { value: 'removed', text: 'Removed only' }),
+        el('option', { value: 'kept', text: 'Kept only' }),
+        el('option', { value: 'ai', text: 'AI signals only' })
+      );
+      actionSelect.value = ui.findingsAction;
+      actionSelect.addEventListener('change', (e) => {
+        ui.findingsAction = e.target.value;
+        render();
+      });
+      const groupBtn = el('button', {
+        type: 'button',
+        class: 'btn btn-ghost btn-xs',
+        onclick: () => { ui.groupView = !ui.groupView; render(); },
+      }, ui.groupView ? 'Flat view' : 'Group view');
+      fbar.append(searchInput, actionSelect, groupBtn);
+      if (ui.findingsGroup) {
+        fbar.append(el('button', {
+          type: 'button',
+          class: 'btn btn-ghost btn-xs',
+          onclick: () => { ui.findingsGroup = ''; render(); },
+        }, `Clear: ${ui.findingsGroup} ×`));
+      }
+      det.append(fbar);
+      det.append(renderFindingsContent(item, sorted));
+      det.addEventListener('toggle', () => { ui.findingsOpen = det.open; });
       nodes.push(det);
     }
 
@@ -751,14 +1224,67 @@
     return nodes;
   }
 
+  function renderFindingsContent(item, sorted) {
+    const ui = ensureUi(item);
+    const q = (ui.findingsSearch || '').trim().toLowerCase();
+    const filtered = sorted.filter((f) => {
+      if (ui.findingsGroup && f.group !== ui.findingsGroup) return false;
+      if (ui.findingsAction === 'removed' && f.action === 'kept') return false;
+      if (ui.findingsAction === 'kept' && f.action !== 'kept') return false;
+      if (ui.findingsAction === 'ai' && (!f.ai_signal || f.action === 'kept')) return false;
+      if (q) {
+        const hay = `${f.group || ''} ${f.name || ''} ${f.detail || ''} ${(f.ai_labels || []).join(' ')}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    const wrap = el('div', { class: 'findings-content' });
+    if (!filtered.length) {
+      wrap.append(el('p', { class: 'findings-empty', text: 'No findings match the current filter.' }));
+      return wrap;
+    }
+    if (ui.groupView) {
+      const byGroup = new Map();
+      for (const f of filtered) {
+        const g = f.group || 'Other';
+        if (!byGroup.has(g)) byGroup.set(g, []);
+        byGroup.get(g).push(f);
+      }
+      for (const [g, rows] of byGroup.entries()) {
+        const gdet = el('details', { class: 'findings-group-block' });
+        gdet.open = true;
+        gdet.append(el('summary', {}, icon('chevron', 'icon chev'), g, el('span', { class: 'count', text: String(rows.length) })));
+        const ul = el('ul', { class: 'findings-list' });
+        for (const f of rows) ul.append(findingRow(f));
+        gdet.append(ul);
+        wrap.append(gdet);
+      }
+      return wrap;
+    }
+    const list = el('ul', { class: 'findings-list' });
+    for (const f of filtered) list.append(findingRow(f));
+    wrap.append(list);
+    return wrap;
+  }
+
   function renderCard(item) {
     const insp = item.inspection;
+    const ui = ensureUi(item);
     const kind = guessKind(item.name, insp);
     const card = el('article', {
       class: 'file-card',
-      dataset: { status: item.status, id: String(item.id) },
+      dataset: { status: item.status, id: String(item.id), expanded: ui.expanded ? 'true' : 'false' },
       'aria-busy': item.status === 'inspecting' || item.status === 'cleaning' ? 'true' : null,
     });
+
+    const check = el('input', {
+      type: 'checkbox',
+      class: 'file-select',
+      'aria-label': `Select ${item.name}`,
+      onchange: (e) => { item.selected = e.target.checked; renderControls(); },
+      onclick: (e) => e.stopPropagation(),
+    });
+    check.checked = Boolean(item.selected);
 
     const actions = el('div', { class: 'file-actions' });
     const cleanable = !!(insp && insp.supported && (item.status === 'ready' || item.status === 'cleaned' || item.status === 'cleaning'));
@@ -771,9 +1297,9 @@
         class: 'btn btn-primary btn-sm',
         disabled: disabled ? true : null,
         title: item.status === 'cleaned'
-          ? 'Run the cleaner again with the current options and download the result'
+          ? 'Download the verified cleaned file'
           : 'Remove metadata losslessly, verify the output and download it',
-        onclick: () => cleanItem(item),
+        onclick: (e) => { e.stopPropagation(); cleanItem(item); },
       });
       btn.append(cleaning ? el('span', { class: 'spin-dot' }) : icon(item.status === 'cleaned' ? 'download' : 'sweep'));
       btn.append(document.createTextNode(label));
@@ -785,7 +1311,7 @@
       'aria-label': `Remove ${item.name} from the list`,
       title: 'Remove from list',
       disabled: state.busy || item.status === 'cleaning' ? true : null,
-      onclick: () => removeItem(item.id),
+      onclick: (e) => { e.stopPropagation(); removeItem(item.id); },
     }, icon('trash'));
     actions.append(removeBtn);
 
@@ -797,11 +1323,19 @@
       metaLine(item)
     );
 
-    const head = el('header', { class: 'file-head' },
-      el('div', { class: `file-kind kind-${kind}` }, icon(kindIcon(kind))),
-      title,
-      actions
-    );
+    const thumbBox = item.thumbUrl
+      ? el('div', { class: `file-kind kind-${kind} has-thumb` }, el('img', { src: item.thumbUrl, alt: '', class: 'file-thumb' }))
+      : el('div', { class: `file-kind kind-${kind}` }, icon(kindIcon(kind)));
+
+    const head = el('header', {
+      class: 'file-head',
+      onclick: () => {
+        if (state.prefs.density === 'compact') {
+          ui.expanded = !ui.expanded;
+          card.dataset.expanded = ui.expanded ? 'true' : 'false';
+        }
+      },
+    }, check, thumbBox, title, actions);
 
     const body = el('div', { class: 'file-body' }, buildBody(item));
     card.append(head, body);
@@ -863,19 +1397,52 @@
     }
   }
 
+  function renderProgress() {
+    if (!dom.progressWrap) return;
+    const p = state.progress;
+    dom.progressWrap.hidden = !p.active;
+    if (!p.active) return;
+    const pct = p.total > 0 ? Math.min(100, Math.round((p.done / p.total) * 100)) : 0;
+    if (dom.progressFill) dom.progressFill.style.width = `${pct}%`;
+    if (dom.progressLabel) dom.progressLabel.textContent = p.label || 'Working…';
+  }
+
+  function filteredSortedItems() {
+    const f = state.queueFilter;
+    const list = state.items.filter((item) => {
+      const insp = item.inspection;
+      if (f === 'all') return true;
+      if (f === 'ai') return Boolean(insp && insp.supported && insp.ai_count > 0);
+      if (f === 'metadata') return Boolean(insp && insp.supported && insp.metadata_count > 0);
+      if (f === 'clean') return Boolean(insp && insp.supported && insp.already_clean);
+      if (f === 'cleaned') return item.status === 'cleaned';
+      if (f === 'issues') return item.status === 'error' || item.status === 'unsupported' || (insp && !insp.supported);
+      return true;
+    });
+    const sort = state.queueSort;
+    if (sort === 'name') list.sort((a, b) => a.name.localeCompare(b.name));
+    else if (sort === 'size') list.sort((a, b) => b.size - a.size);
+    else if (sort === 'metadata') list.sort((a, b) => ((b.inspection && b.inspection.metadata_count) || 0) - ((a.inspection && a.inspection.metadata_count) || 0));
+    else if (sort === 'ai') list.sort((a, b) => ((b.inspection && b.inspection.ai_count) || 0) - ((a.inspection && a.inspection.ai_count) || 0));
+    return list;
+  }
+
   function renderControls() {
-    const ready = state.items.filter((i) => i.inspection && i.inspection.supported && (i.status === 'ready' || i.status === 'cleaned'));
+    const targets = batchTargets();
+    const selectedCount = state.items.filter((i) => i.selected).length;
     const pending = state.items.some((i) => i.status === 'inspecting' || i.status === 'cleaning');
-    const overLimit = ready.length > state.limits.maxFiles;
-    dom.cleanAll.disabled = state.busy || pending || ready.length === 0 || overLimit;
+    const overLimit = targets.length > state.limits.maxFiles;
+    dom.cleanAll.disabled = state.busy || pending || targets.length === 0 || overLimit;
     dom.cleanAll.title = overLimit
       ? `This server accepts at most ${state.limits.maxFiles} files per ZIP — remove some or download them individually.`
       : pending
         ? 'Waiting for inspection to finish…'
-        : 'Clean every supported file into one verified ZIP archive (includes puresweep-report.json)';
+        : 'Clean target files into one verified ZIP archive (includes puresweep-report.json)';
     dom.cleanAllLabel.textContent = state.busy
       ? 'Building ZIP…'
-      : ready.length > 0 ? `Clean all ${ready.length} as ZIP` : 'Clean all as ZIP';
+      : selectedCount > 0
+        ? `Clean ${targets.length} selected as ZIP`
+        : targets.length > 0 ? `Clean all ${targets.length} as ZIP` : 'Clean all as ZIP';
 
     const first = dom.cleanAll.firstElementChild;
     if (first) {
@@ -885,19 +1452,47 @@
     }
 
     dom.clearBtn.disabled = state.busy || state.items.length === 0;
+    if (dom.exportBtn) dom.exportBtn.disabled = state.items.length === 0;
     dom.addBtn.disabled = state.busy;
     dom.optColor.disabled = state.busy;
     dom.optOrientation.disabled = state.busy;
+    if (dom.removeSelectedBtn) {
+      dom.removeSelectedBtn.hidden = selectedCount === 0;
+      dom.removeSelectedBtn.textContent = `Remove selected (${selectedCount})`;
+    }
+    if (dom.selectAllBtn) {
+      const allSelected = state.items.length > 0 && selectedCount === state.items.length;
+      dom.selectAllBtn.textContent = allSelected ? 'Deselect all' : 'Select all';
+    }
+    if (dom.queueFilters) {
+      dom.queueFilters.querySelectorAll('.qf-pill').forEach((btn) => {
+        btn.classList.toggle('is-active', btn.dataset.filter === state.queueFilter);
+      });
+    }
+    if (dom.queueSort) dom.queueSort.value = state.queueSort;
+    renderProgress();
   }
 
   function render() {
     const has = state.items.length > 0;
     dom.studio.classList.toggle('has-files', has);
-    dom.workspace.hidden = !has;
+    if (dom.homeResumeBar) {
+      dom.homeResumeBar.hidden = !has;
+      if (has && dom.homeResumeText) {
+        dom.homeResumeText.textContent = `${state.items.length} ${plural(state.items.length, 'file')} loaded in your customization workspace.`;
+      }
+    }
     dom.dropzone.setAttribute('aria-label', has
       ? 'Add more files: drop them here or press Enter to browse'
       : 'Add files: drop them here or press Enter to browse');
-    dom.fileList.replaceChildren(...state.items.map(renderCard));
+    const visible = filteredSortedItems();
+    if (has && !visible.length) {
+      dom.fileList.replaceChildren(el('p', { class: 'queue-empty', text: 'No files match this queue filter.' }));
+    } else if (!has) {
+      dom.fileList.replaceChildren(el('p', { class: 'queue-empty', text: 'No files yet — click "Add files" to upload images or audio.' }));
+    } else {
+      dom.fileList.replaceChildren(...visible.map(renderCard));
+    }
     renderSummary();
     renderControls();
   }
@@ -939,12 +1534,38 @@
       const files = e.dataTransfer && e.dataTransfer.files;
       if (files && files.length) addFiles(files);
     });
+    // Also allow dropping files directly onto the #/studio customization page!
+    if (dom.studioPage) {
+      dom.studioPage.addEventListener('dragover', (e) => {
+        if (!hasDraggedFiles(e)) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+      });
+      dom.studioPage.addEventListener('drop', (e) => {
+        if (!hasDraggedFiles(e)) return;
+        e.preventDefault();
+        const files = e.dataTransfer && e.dataTransfer.files;
+        if (files && files.length) addFiles(files);
+      });
+    }
+  }
+
+  function openSettings() {
+    if (!dom.settingsDrawer || !dom.settingsBackdrop) return;
+    syncPrefsControls();
+    dom.settingsBackdrop.hidden = false;
+    dom.settingsDrawer.hidden = false;
+  }
+
+  function closeSettings() {
+    if (!dom.settingsDrawer || !dom.settingsBackdrop) return;
+    dom.settingsBackdrop.hidden = true;
+    dom.settingsDrawer.hidden = true;
   }
 
   // -------------------------------------------------------------------- init
   function bindUi() {
     dom.dropzone.addEventListener('click', (e) => {
-      // Clicking inside the hidden input itself should not loop.
       if (e.target === dom.fileInput) return;
       dom.fileInput.click();
     });
@@ -961,33 +1582,152 @@
     });
     dom.addBtn.addEventListener('click', () => dom.fileInput.click());
     dom.heroChoose.addEventListener('click', () => {
-      const studio = $('studio');
-      if (studio && typeof studio.scrollIntoView === 'function') {
-        studio.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
       dom.fileInput.click();
     });
+    if (dom.backHomeBtn) dom.backHomeBtn.addEventListener('click', () => showView('home'));
+    if (dom.resumeStudioBtn) dom.resumeStudioBtn.addEventListener('click', () => showView('studio'));
+    if (dom.openNamingPrefs) dom.openNamingPrefs.addEventListener('click', openSettings);
+    window.addEventListener('popstate', () => {
+      const wantStudio = window.location.hash === '#/studio';
+      if (dom.homeView) dom.homeView.hidden = wantStudio;
+      if (dom.studioPage) dom.studioPage.hidden = !wantStudio;
+      if (dom.homeNav) dom.homeNav.hidden = wantStudio;
+      if (dom.studioNav) dom.studioNav.hidden = !wantStudio;
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    });
+    if (window.location.hash === '#/studio' && state.items.length > 0) {
+      showView('studio');
+    }
     dom.clearBtn.addEventListener('click', clearAll);
     dom.cleanAll.addEventListener('click', cleanAll);
+    if (dom.exportBtn) dom.exportBtn.addEventListener('click', exportReport);
     dom.optColor.addEventListener('change', onOptionsChange);
     dom.optOrientation.addEventListener('change', onOptionsChange);
+    if (dom.presetBalanced) dom.presetBalanced.addEventListener('click', () => applyPreset('balanced'));
+    if (dom.presetMax) dom.presetMax.addEventListener('click', () => applyPreset('max'));
+    if (dom.cancelBtn) {
+      dom.cancelBtn.addEventListener('click', () => {
+        if (state.activeController) {
+          try { state.activeController.abort(); } catch (_) { /* ignore */ }
+        }
+      });
+    }
+    if (dom.queueFilters) {
+      dom.queueFilters.addEventListener('click', (e) => {
+        const btn = e.target.closest('.qf-pill');
+        if (!btn) return;
+        state.queueFilter = btn.dataset.filter || 'all';
+        render();
+      });
+    }
+    if (dom.queueSort) {
+      dom.queueSort.addEventListener('change', (e) => {
+        state.queueSort = e.target.value || 'added';
+        render();
+      });
+    }
+    if (dom.densityBtn) {
+      dom.densityBtn.addEventListener('click', () => {
+        state.prefs.density = state.prefs.density === 'compact' ? 'detailed' : 'compact';
+        savePrefs();
+        syncPrefsControls();
+      });
+    }
+    if (dom.selectAllBtn) {
+      dom.selectAllBtn.addEventListener('click', () => {
+        const allSel = state.items.length > 0 && state.items.every((i) => i.selected);
+        state.items.forEach((i) => { i.selected = !allSel; });
+        render();
+      });
+    }
+    if (dom.selectAiBtn) {
+      dom.selectAiBtn.addEventListener('click', () => {
+        state.items.forEach((i) => { i.selected = Boolean(i.inspection && i.inspection.ai_count > 0); });
+        render();
+      });
+    }
+    if (dom.removeSelectedBtn) dom.removeSelectedBtn.addEventListener('click', removeSelected);
+
+    if (dom.themeToggle) {
+      dom.themeToggle.addEventListener('click', () => {
+        const current = resolveTheme(state.prefs.theme);
+        state.prefs.theme = current === 'dark' ? 'light' : 'dark';
+        savePrefs();
+        syncPrefsControls();
+      });
+    }
+    if (dom.settingsBtn) dom.settingsBtn.addEventListener('click', openSettings);
+    if (dom.settingsClose) dom.settingsClose.addEventListener('click', closeSettings);
+    if (dom.settingsBackdrop) dom.settingsBackdrop.addEventListener('click', closeSettings);
+    if (dom.prefDone) dom.prefDone.addEventListener('click', closeSettings);
+    if (dom.prefTheme) dom.prefTheme.addEventListener('change', (e) => { state.prefs.theme = e.target.value; savePrefs(); applyTheme(); });
+    if (dom.prefDensity) dom.prefDensity.addEventListener('change', (e) => { state.prefs.density = e.target.value; savePrefs(); applyDensity(); });
+    if (dom.prefGroupView) dom.prefGroupView.addEventListener('change', (e) => { state.prefs.groupView = e.target.checked; savePrefs(); state.items.forEach((i) => { ensureUi(i).groupView = state.prefs.groupView; }); render(); });
+    if (dom.prefPattern) dom.prefPattern.addEventListener('input', (e) => { state.prefs.filenamePattern = e.target.value || DEFAULT_PREFS.filenamePattern; savePrefs(); syncPresetsUi(); });
+    if (dom.prefReportFmt) dom.prefReportFmt.addEventListener('change', (e) => { state.prefs.reportFormat = e.target.value; savePrefs(); });
+    if (dom.prefSkipClean) dom.prefSkipClean.addEventListener('change', (e) => { state.prefs.skipCleanInZip = e.target.checked; savePrefs(); renderControls(); });
+    if (dom.prefConcurrency) dom.prefConcurrency.addEventListener('change', (e) => { state.prefs.concurrency = Number(e.target.value) || 3; savePrefs(); });
+    if (dom.prefWatchlist) dom.prefWatchlist.addEventListener('input', (e) => { state.prefs.watchlist = e.target.value; savePrefs(); render(); });
+    if (dom.prefReset) {
+      dom.prefReset.addEventListener('click', () => {
+        state.prefs = { ...DEFAULT_PREFS };
+        savePrefs();
+        syncPrefsControls();
+        render();
+        toast('Preferences reset to defaults.', 'info', { timeout: 3000 });
+      });
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (dom.settingsDrawer && !dom.settingsDrawer.hidden) closeSettings();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        dom.fileInput.click();
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        cleanAll();
+      }
+    });
+
+    if (window.matchMedia) {
+      window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+        if (state.prefs.theme === 'system') applyTheme();
+      });
+    }
+
     // Reflect browser-restored checkbox state in our options.
     state.options.keep_color_profile = dom.optColor.checked;
     state.options.keep_orientation = dom.optOrientation.checked;
+    syncPrefsControls();
     bindDragAndDrop();
   }
 
   async function loadHealth() {
     try {
-      const res = await fetch('/api/health', { cache: 'no-store' });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data && data.version && dom.versionLabel) dom.versionLabel.textContent = data.version;
-      if (data && Number.isFinite(Number(data.max_bytes))) state.limits.maxBytes = Number(data.max_bytes);
-      if (data && Number.isFinite(Number(data.max_files))) state.limits.maxFiles = Number(data.max_files);
+      const [hRes, fRes] = await Promise.all([
+        fetch('/api/health', { cache: 'no-store' }),
+        fetch('/api/formats', { cache: 'no-store' }),
+      ]);
+      if (hRes.ok) {
+        const data = await hRes.json();
+        if (data && data.version && dom.versionLabel) dom.versionLabel.textContent = data.version;
+        if (data && Number.isFinite(Number(data.max_bytes))) state.limits.maxBytes = Number(data.max_bytes);
+        if (data && Number.isFinite(Number(data.max_files))) state.limits.maxFiles = Number(data.max_files);
+        if (data && Number.isFinite(Number(data.formats))) state.limits.formats = Number(data.formats);
+      }
+      if (fRes.ok) {
+        const fd = await fRes.json();
+        if (fd && fd.limits && Number.isFinite(Number(fd.limits.max_total_bytes_per_zip))) {
+          state.limits.maxTotalBytes = Number(fd.limits.max_total_bytes_per_zip);
+        }
+      }
       if (dom.limitHint) {
         dom.limitHint.textContent = `Up to ${formatBytes(state.limits.maxBytes)} per file · processed in memory on this computer, never uploaded.`;
       }
+      syncPrefsControls();
       render();
     } catch (_) { /* the page still works if the health probe fails */ }
   }

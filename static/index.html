@@ -85,6 +85,27 @@
     <symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
       <path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/>
     </symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>
+    </symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+    </symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/>
+    </symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+    </symbol>
+    <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
+    </symbol>
+    <symbol id="i-file-text" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h6"/>
+    </symbol>
+    <symbol id="i-arrow-left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M19 12H5"/><path d="m11 6-6 6 6 6"/>
+    </symbol>
   </svg>
 
   <header class="site-header">
@@ -103,20 +124,35 @@
         </svg>
         <span class="brand-name">PureSweep</span>
       </a>
-      <nav class="site-nav" aria-label="Sections">
-        <a href="#studio">Remover</a>
+      <nav class="site-nav" id="home-nav" aria-label="Sections">
+        <a href="#studio-upload">Upload</a>
         <a href="#how">How it works</a>
         <a href="#covered">What's removed</a>
         <a href="#limits">Limits</a>
       </nav>
-      <span class="local-pill" title="Everything runs in this local process; files never leave this computer.">
-        <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>
-        Local only
-      </span>
+      <div class="studio-nav-bar" id="studio-nav" hidden>
+        <button type="button" class="btn btn-ghost btn-sm" id="back-home-btn">
+          <svg class="icon" aria-hidden="true"><use href="#i-arrow-left"/></svg>
+          Back
+        </button>
+        <span class="studio-nav-title">Customize &amp; clean</span>
+      </div>
+      <div class="header-actions">
+        <span class="local-pill" title="Everything runs in this local process; files never leave this computer.">
+          <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>
+          Local only
+        </span>
+        <button type="button" class="icon-btn header-icon-btn" id="theme-toggle" aria-label="Toggle dark mode" title="Toggle light / dark theme">
+          <svg class="icon" aria-hidden="true" id="theme-toggle-icon"><use href="#i-moon"/></svg>
+        </button>
+        <button type="button" class="icon-btn header-icon-btn" id="settings-btn" aria-label="Open preferences" title="Preferences &amp; defaults" aria-haspopup="dialog" aria-controls="settings-drawer">
+          <svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg>
+        </button>
+      </div>
     </div>
   </header>
 
-  <main id="top">
+  <main id="home-view">
     <!-- ============================== HERO ============================== -->
     <section class="hero">
       <div class="wrap hero-grid">
@@ -189,9 +225,13 @@
       </div>
     </section>
 
-    <!-- ============================== STUDIO ============================== -->
-    <section class="studio-section" id="studio">
+    <!-- ============================== UPLOAD ============================== -->
+    <section class="studio-section" id="studio-upload">
       <div class="wrap">
+        <div class="home-resume-bar" id="home-resume-bar" hidden>
+          <span id="home-resume-text">You have files ready in the customization workspace.</span>
+          <button type="button" class="btn btn-primary btn-sm" id="resume-studio-btn">Open workspace</button>
+        </div>
         <div class="studio" id="studio-box">
           <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-label="Add files: drop them here or press Enter to browse">
             <div class="dz-icon" aria-hidden="true">
@@ -199,53 +239,11 @@
             </div>
             <div class="dz-text">
               <h2>Drop images &amp; audio here</h2>
-              <p>or <span class="dz-link">click to browse</span><span class="dz-formats"> &mdash; JPEG, PNG/APNG, WebP, GIF, MP3, AAC, FLAC, Ogg Vorbis/Opus, WAV, AIFF, M4A/MP4</span></p>
-              <p class="dz-hint" id="limit-hint">Files are processed in memory on this computer and never uploaded anywhere.</p>
+              <p>or <span class="dz-link">click to browse</span><span class="dz-formats"> &mdash; opens the customization page automatically</span></p>
+              <p class="dz-hint" id="limit-hint">JPEG, PNG/APNG, WebP, GIF, MP3, AAC, FLAC, Ogg Vorbis/Opus, WAV, AIFF, M4A/MP4 · processed locally in memory.</p>
             </div>
             <input type="file" id="file-input" multiple hidden
                    accept=".jpg,.jpeg,.jpe,.png,.apng,.webp,.gif,.mp3,.mp2,.mp1,.aac,.adts,.flac,.ogg,.oga,.opus,.wav,.aif,.aiff,.aifc,.m4a,.m4b,.m4p,.mp4,.m4v,.mov,image/jpeg,image/png,image/webp,image/gif,audio/mpeg,audio/aac,audio/flac,audio/ogg,audio/wav,audio/aiff,audio/mp4,video/mp4">
-          </div>
-
-          <div class="workspace" id="workspace" hidden>
-            <div class="options" role="group" aria-label="Technical data to keep">
-              <div class="options-title">
-                <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>
-                <div><strong>Technical data</strong><small>Kept so your media still looks and plays the same. Switch off to strip it too.</small></div>
-              </div>
-              <label class="switch-row" for="opt-color">
-                <input type="checkbox" id="opt-color" checked>
-                <span class="switch" aria-hidden="true"></span>
-                <span class="switch-text">
-                  <strong>Keep colour profile</strong>
-                  <small>ICC profile stays, so colours render identically everywhere.</small>
-                </span>
-              </label>
-              <label class="switch-row" for="opt-orientation">
-                <input type="checkbox" id="opt-orientation" checked>
-                <span class="switch" aria-hidden="true"></span>
-                <span class="switch-text">
-                  <strong>Keep EXIF orientation</strong>
-                  <small>Only the rotation tag survives, in a minimal 26-byte block, so photos stay upright.</small>
-                </span>
-              </label>
-            </div>
-
-            <div class="summary-bar">
-              <div class="summary-stats" id="summary-stats" aria-live="polite"></div>
-              <div class="summary-actions">
-                <button type="button" class="btn btn-ghost" id="clear-btn">Clear all</button>
-                <button type="button" class="btn btn-ghost" id="add-btn">
-                  <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>
-                  Add files
-                </button>
-                <button type="button" class="btn btn-primary" id="clean-all-btn">
-                  <svg class="icon" aria-hidden="true"><use href="#i-archive"/></svg>
-                  <span id="clean-all-label">Clean all as ZIP</span>
-                </button>
-              </div>
-            </div>
-
-            <div class="file-list" id="file-list"></div>
           </div>
         </div>
       </div>
@@ -380,6 +378,119 @@
     </section>
   </main>
 
+  <!-- ============================== CUSTOMIZATION PAGE (#/studio) ============================== -->
+  <main id="studio-page" class="studio-page" hidden>
+    <div class="wrap studio-page-wrap">
+      <div class="studio-page-head">
+        <div>
+          <h1>Customization Workspace</h1>
+          <p>Review what was found, choose what to keep, and download bit-exact cleaned files.</p>
+        </div>
+        <div class="summary-actions">
+          <button type="button" class="btn btn-ghost btn-sm" id="add-btn">
+            <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>
+            Add files
+          </button>
+          <button type="button" class="btn btn-ghost btn-sm" id="export-btn" title="Export inspection &amp; cleaning report">
+            <svg class="icon" aria-hidden="true"><use href="#i-file-text"/></svg>
+            Export
+          </button>
+          <button type="button" class="btn btn-primary btn-sm" id="clean-all-btn">
+            <svg class="icon" aria-hidden="true"><use href="#i-archive"/></svg>
+            <span id="clean-all-label">Clean all as ZIP</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="studio-grid" id="workspace">
+        <!-- Left Customization Sidebar -->
+        <aside class="studio-sidebar" aria-label="Cleaning customization">
+          <section class="side-card">
+            <h2 class="side-title">Cleaning Preset</h2>
+            <div class="preset-stack" role="group" aria-label="Cleaning presets">
+              <button type="button" class="preset-btn is-active" id="preset-balanced" data-preset="balanced" aria-pressed="true">
+                <strong>Balanced</strong>
+                <small>Keep colour profile &amp; orientation</small>
+              </button>
+              <button type="button" class="preset-btn" id="preset-max" data-preset="max" aria-pressed="false">
+                <strong>Maximum privacy</strong>
+                <small>Strip everything except media bytes</small>
+              </button>
+            </div>
+          </section>
+
+          <section class="side-card">
+            <h2 class="side-title">Technical Data</h2>
+            <label class="switch-row" for="opt-color">
+              <input type="checkbox" id="opt-color" checked>
+              <span class="switch" aria-hidden="true"></span>
+              <span class="switch-text">
+                <strong>Keep colour profile</strong>
+                <small>ICC stays so colours stay exact</small>
+              </span>
+            </label>
+            <label class="switch-row" for="opt-orientation">
+              <input type="checkbox" id="opt-orientation" checked>
+              <span class="switch" aria-hidden="true"></span>
+              <span class="switch-text">
+                <strong>Keep EXIF orientation</strong>
+                <small>Minimal 26-byte rotation tag</small>
+              </span>
+            </label>
+          </section>
+
+          <section class="side-card">
+            <h2 class="side-title">Output Naming</h2>
+            <span class="preset-hint" id="naming-preview-inline">Output: <code>photo.clean.jpg</code></span>
+            <button type="button" class="btn btn-ghost btn-xs side-full-btn" id="open-naming-prefs">Change pattern &amp; preferences</button>
+          </section>
+
+          <section class="side-card">
+            <h2 class="side-title">Queue Actions</h2>
+            <div class="side-btn-grid">
+              <button type="button" class="btn btn-ghost btn-xs" id="density-btn" title="Toggle compact / detailed view">Compact</button>
+              <button type="button" class="btn btn-ghost btn-xs" id="select-all-btn">Select all</button>
+              <button type="button" class="btn btn-ghost btn-xs" id="select-ai-btn">Select AI</button>
+              <button type="button" class="btn btn-ghost btn-xs" id="clear-btn">Clear all</button>
+            </div>
+            <button type="button" class="btn btn-ghost btn-xs side-full-btn" id="remove-selected-btn" hidden>Remove selected</button>
+          </section>
+        </aside>
+
+        <!-- Right Files & Findings Area -->
+        <section class="studio-main" aria-label="Uploaded files">
+          <div class="summary-bar studio-summary-card">
+            <div class="summary-stats" id="summary-stats" aria-live="polite"></div>
+            <select id="queue-sort" class="ui-select" aria-label="Sort files">
+              <option value="added">Sort: Added order</option>
+              <option value="name">Sort: Name (A–Z)</option>
+              <option value="size">Sort: Size (largest)</option>
+              <option value="metadata">Sort: Most metadata</option>
+              <option value="ai">Sort: Most AI signals</option>
+            </select>
+          </div>
+
+          <div class="progress-bar-wrap" id="progress-wrap" hidden>
+            <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+            <span class="progress-label" id="progress-label">Working…</span>
+            <button type="button" class="link-btn" id="cancel-btn">Cancel</button>
+          </div>
+
+          <div class="filter-pills studio-filter-row" id="queue-filters" role="group" aria-label="Filter files">
+            <button type="button" class="qf-pill is-active" data-filter="all">All</button>
+            <button type="button" class="qf-pill" data-filter="ai">AI signals</button>
+            <button type="button" class="qf-pill" data-filter="metadata">Has metadata</button>
+            <button type="button" class="qf-pill" data-filter="clean">Already clean</button>
+            <button type="button" class="qf-pill" data-filter="cleaned">Cleaned</button>
+            <button type="button" class="qf-pill" data-filter="issues">Issues</button>
+          </div>
+
+          <div class="file-list" id="file-list"></div>
+        </section>
+      </div>
+    </div>
+  </main>
+
   <footer class="site-footer">
     <div class="wrap footer-inner">
       <div class="footer-brand">
@@ -401,6 +512,100 @@
       </div>
     </div>
   </footer>
+
+  <!-- Settings drawer -->
+  <div class="drawer-backdrop" id="settings-backdrop" hidden></div>
+  <aside class="settings-drawer" id="settings-drawer" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden>
+    <div class="drawer-head">
+      <div>
+        <h2 id="settings-title">Preferences</h2>
+        <p>Stored locally in this browser only.</p>
+      </div>
+      <button type="button" class="icon-btn" id="settings-close" aria-label="Close preferences">
+        <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
+      </button>
+    </div>
+    <div class="drawer-body">
+      <section class="pref-section">
+        <h3>Appearance</h3>
+        <div class="pref-row">
+          <label for="pref-theme">Theme</label>
+          <select id="pref-theme" class="ui-select">
+            <option value="system">System default</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </div>
+        <div class="pref-row">
+          <label for="pref-density">Card layout</label>
+          <select id="pref-density" class="ui-select">
+            <option value="detailed">Detailed cards</option>
+            <option value="compact">Compact list</option>
+          </select>
+        </div>
+        <label class="pref-check" for="pref-group-view">
+          <input type="checkbox" id="pref-group-view">
+          <span>Group findings by category by default</span>
+        </label>
+      </section>
+
+      <section class="pref-section">
+        <h3>Output &amp; naming</h3>
+        <div class="pref-field">
+          <label for="pref-pattern">Filename pattern</label>
+          <input type="text" id="pref-pattern" class="ui-input" value="{name}.clean.{ext}" placeholder="{name}.clean.{ext}">
+          <small class="pref-help">Tokens: <code>{name}</code>, <code>{ext}</code>, <code>{date}</code>. Preview: <strong id="pref-pattern-preview">photo.clean.jpg</strong></small>
+        </div>
+        <div class="pref-row">
+          <label for="pref-report-fmt">Report export format</label>
+          <select id="pref-report-fmt" class="ui-select">
+            <option value="json">JSON</option>
+            <option value="csv">CSV</option>
+            <option value="md">Markdown</option>
+          </select>
+        </div>
+      </section>
+
+      <section class="pref-section">
+        <h3>Batch behaviour</h3>
+        <label class="pref-check" for="pref-skip-clean">
+          <input type="checkbox" id="pref-skip-clean">
+          <span>Skip already-clean files when building ZIP</span>
+        </label>
+        <div class="pref-row">
+          <label for="pref-concurrency">Inspect concurrency</label>
+          <select id="pref-concurrency" class="ui-select">
+            <option value="1">1 file at a time</option>
+            <option value="2">2 parallel</option>
+            <option value="3">3 parallel (default)</option>
+            <option value="4">4 parallel</option>
+            <option value="6">6 parallel</option>
+          </select>
+        </div>
+      </section>
+
+      <section class="pref-section">
+        <h3>Custom keyword watchlist</h3>
+        <p class="pref-help">Highlight findings containing your own keywords (e.g., client names, serial numbers, internal tags). Comma or newline separated.</p>
+        <textarea id="pref-watchlist" class="ui-textarea" rows="3" placeholder="secret-project, serial-1234"></textarea>
+      </section>
+
+      <section class="pref-section">
+        <h3>Server limits &amp; shortcuts</h3>
+        <div class="diag-grid" id="diag-limits">
+          <div><span>Max per file</span><strong id="diag-max-bytes">512 MB</strong></div>
+          <div><span>Max files / ZIP</span><strong id="diag-max-files">64</strong></div>
+          <div><span>Max ZIP total</span><strong id="diag-max-total">1 GB</strong></div>
+          <div><span>Formats</span><strong id="diag-formats">11</strong></div>
+        </div>
+        <p class="pref-help shortcuts-note">Shortcuts: <kbd>Ctrl+O</kbd> add files · <kbd>Ctrl+Shift+C</kbd> clean ZIP · <kbd>Esc</kbd> close panel</p>
+      </section>
+    </div>
+    <div class="drawer-foot">
+      <button type="button" class="btn btn-ghost btn-sm" id="pref-reset">Reset defaults</button>
+      <button type="button" class="btn btn-primary btn-sm" id="pref-done">Done</button>
+    </div>
+  </aside>
 
   <div id="toasts" class="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
 </body>
